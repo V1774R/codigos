@@ -365,9 +365,9 @@ export default function IndexScreen() {
         <TopSection>
           <HeaderRow>
             <Title>Olá, {usuario.nome}</Title>
-            <ProfileButton onPress={() => router.push('/perfil')}>
+            {/* <ProfileButton onPress={() => router.push('/perfil')}>
               <Ionicons name="person-outline" size={20} color="#0f172a" />
-            </ProfileButton>
+            </ProfileButton> */}
           </HeaderRow>
 
           <MonthBar>

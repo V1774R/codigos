@@ -1,16 +1,17 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Modal, Pressable, ScrollView } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
-import { useRouter } from 'expo-router'
 import styled from 'styled-components/native'
-import { formatarCompetencia } from '../../database/db'
 import { dbApi } from '../../database/queries'
+import { AvisoCadastroObrigatorio } from '@/components/AvisoCadastroObrigatorio'
+import { useFocusEffect } from 'expo-router'
 
 type TipoDespesa = 'fixa' | 'eventual'
 
 const CATEGORIAS_SELECT = [
     'Alimentação',
     'Educação',
+    'Financiamento',
     'Moradia',
     'Lazer',
     'Transporte',
@@ -39,25 +40,6 @@ const Content = styled(ScrollView).attrs({
 
 const TopSection = styled.View`
   gap: 16px;
-`
-
-const BackButton = styled(Pressable)`
-  flex-direction: row;
-  align-items: center;
-  align-self: flex-start;
-  gap: 6px;
-`
-
-const BackText = styled.Text`
-  font-size: 14px;
-  font-weight: 600;
-  color: #475569;
-`
-
-const Title = styled.Text`
-  font-size: 26px;
-  font-weight: 800;
-  color: #0f172a;
 `
 
 const FormCard = styled.View`
@@ -255,10 +237,13 @@ const NumCellText = styled.Text<{ $selecionado: boolean }>`
   color: ${({ $selecionado }) => ($selecionado ? '#ffffff' : '#0f172a')};
 `
 
-function parseValor(texto: string): number {
-    const limpo = texto.trim().replace(/\s+/g, '').replace(',', '.')
-    const n = Number(limpo)
-    return Number.isFinite(n) ? n : NaN
+function formatarCentavos(centavos: number): string {
+    return (centavos / 100).toFixed(2)
+}
+
+function handleChangeCentavos(texto: string, setCentavos: (v: number) => void) {
+    const apenasDigitos = texto.replace(/\D/g, '').slice(0, 11)
+    setCentavos(Number(apenasDigitos || '0'))
 }
 
 function formatarDataISO(ano: number, mes1a12: number, dia: number): string {
@@ -273,19 +258,17 @@ function formatarDataBR(iso: string): string {
     return `${partes[2]}/${partes[1]}/${partes[0]}`
 }
 
-function dataPadraoDoMes(): string {
-    const comp = formatarCompetencia()
-    return `${comp}-05`
+function dataHojeISO(): string {
+    const hoje = new Date()
+    return formatarDataISO(hoje.getFullYear(), hoje.getMonth() + 1, hoje.getDate())
 }
 
 export default function NovoLancamentoScreen() {
-    const router = useRouter()
-
-    const dataInicialPadrao = dataPadraoDoMes()
-    const [anoBase, mesBase] = dataInicialPadrao.split('-').map(Number)
+    const hojeInicial = new Date()
+    const dataInicialPadrao = dataHojeISO()
 
     const [titulo, setTitulo] = useState('')
-    const [valor, setValor] = useState('')
+    const [centavos, setCentavos] = useState(0)
     const [categoriaSelecionada, setCategoriaSelecionada] = useState('Alimentação')
     const [categoriaPersonalizada, setCategoriaPersonalizada] = useState('')
     const [diaVencimento, setDiaVencimento] = useState(5)
@@ -296,8 +279,14 @@ export default function NovoLancamentoScreen() {
 
     const [modalDiaAberto, setModalDiaAberto] = useState(false)
     const [modalCalendarioAberto, setModalCalendarioAberto] = useState(false)
-    const [anoCalendario, setAnoCalendario] = useState(anoBase || 2026)
-    const [mesCalendario, setMesCalendario] = useState(mesBase || 11)
+    const [anoCalendario, setAnoCalendario] = useState(hojeInicial.getFullYear())
+    const [mesCalendario, setMesCalendario] = useState(hojeInicial.getMonth() + 1)
+    const [temUser, setTemUser] = useState<boolean>(false)
+
+    const categoriasOrdenadas = useMemo(
+        () => [...CATEGORIAS_SELECT].sort((a, b) => a.localeCompare(b)),
+        []
+    )
 
     const tituloMesAno = useMemo(() => {
         const data = new Date(anoCalendario, mesCalendario - 1, 1)
@@ -325,11 +314,15 @@ export default function NovoLancamentoScreen() {
     }, [anoCalendario, mesCalendario])
 
     function abrirCalendario() {
-        const [a, m] = dataInicio.split('-').map(Number)
-        if (a && m) {
-            setAnoCalendario(a)
-            setMesCalendario(m)
-        }
+        const hoje = new Date()
+        const hojeISO = formatarDataISO(
+            hoje.getFullYear(),
+            hoje.getMonth() + 1,
+            hoje.getDate()
+        )
+        setDataInicio(hojeISO)
+        setAnoCalendario(hoje.getFullYear())
+        setMesCalendario(hoje.getMonth() + 1)
         setModalCalendarioAberto(true)
     }
 
@@ -355,13 +348,15 @@ export default function NovoLancamentoScreen() {
         setModalCalendarioAberto(false)
     }
 
-    function limparFormulario(){
+    function limparFormulario() {
         setTitulo('')
-        setValor('')
+        setCentavos(0)
         setTipoDespesa('fixa')
         setDiaVencimento(5)
-        setDataInicio('')
+        setDataInicio(dataHojeISO())
         setCategoriaPersonalizada('')
+        setCategoriaSelecionada('Alimentação')
+        setErro('')
         setSalvando(false)
     }
 
@@ -369,7 +364,7 @@ export default function NovoLancamentoScreen() {
         if (salvando) return
 
         const tituloLimpo = titulo.trim()
-        const valorNum = parseValor(valor)
+        const valorNum = centavos / 100
         const categoriaFinal =
             categoriaSelecionada === 'Outro'
                 ? categoriaPersonalizada.trim()
@@ -379,7 +374,7 @@ export default function NovoLancamentoScreen() {
             setErro('Informe a descrição da despesa.')
             return
         }
-        if (!Number.isFinite(valorNum) || valorNum <= 0) {
+        if (centavos <= 0 || !Number.isFinite(valorNum)) {
             setErro('Informe um valor maior que zero.')
             return
         }
@@ -401,219 +396,232 @@ export default function NovoLancamentoScreen() {
                 dataInicio,
                 recorrente: tipoDespesa === 'fixa',
             })
-            alert("Item salvo com sucesso!")
+            alert('Item salvo com sucesso!')
             limparFormulario()
-            setSalvando(false)
         } catch {
             setErro('Não foi possível salvar a despesa.')
             setSalvando(false)
         }
     }
 
+    useFocusEffect(
+        useCallback(() => {
+            let ativo = true
+
+            async function usuarioEstaCadastrado() {
+                const usuario = await dbApi.usuario.buscar()
+                if (!ativo) return
+                setTemUser(Boolean(usuario && usuario.id))
+            }
+
+            usuarioEstaCadastrado()
+
+            return () => {
+                ativo = false
+            }
+        }, []),
+    )
+
     return (
-        <Screen>
-            <Content showsVerticalScrollIndicator={false}>
-                <TopSection>
-                    {/* <BackButton onPress={() => router.back()}>
-                        <Ionicons name="arrow-back" size={18} color="#475569" />
-                        <BackText>Voltar</BackText>
-                    </BackButton> */}
-
-
-                    <FormCard>
-                        <FieldGroup>
-                            <Label>Frequência da despesa</Label>
-                            <ChipsRow>
-                                <Chip
-                                    $ativo={tipoDespesa === 'fixa'}
-                                    onPress={() => setTipoDespesa('fixa')}
-                                >
-                                    <ChipText $ativo={tipoDespesa === 'fixa'}>
-                                        Despesa fixa
-                                    </ChipText>
-                                </Chip>
-                                <Chip
-                                    $ativo={tipoDespesa === 'eventual'}
-                                    onPress={() => setTipoDespesa('eventual')}
-                                >
-                                    <ChipText $ativo={tipoDespesa === 'eventual'}>
-                                        Despesa eventual
-                                    </ChipText>
-                                </Chip>
-                            </ChipsRow>
-                            <HelperText>
-                                {tipoDespesa === 'fixa'
-                                    ? 'Repete todos os meses a partir da data inicial até você excluir.'
-                                    : 'Aparece apenas no mês da data inicial selecionada.'}
-                            </HelperText>
-                        </FieldGroup>
-
-                        <FieldGroup>
-                            <Label>Descrição</Label>
-                            <StyledInput
-                                value={titulo}
-                                onChangeText={setTitulo}
-                                placeholder="Ex: Compras"
-                                placeholderTextColor="#94a3b8"
-                            />
-                        </FieldGroup>
-
-                        <FieldGroup>
-                            <Label>Valor</Label>
-                            <StyledInput
-                                value={valor}
-                                onChangeText={setValor}
-                                placeholder="Ex: 500"
-                                placeholderTextColor="#94a3b8"
-                                keyboardType="decimal-pad"
-                            />
-                        </FieldGroup>
-
-                        <FieldGroup>
-                            <Label>Categoria</Label>
-                            <ChipsRow>
-                                {CATEGORIAS_SELECT.sort((a, b) => a.localeCompare(b))
-                                .map((cat) => (
+        temUser ?
+            <Screen>
+                <Content showsVerticalScrollIndicator={false}>
+                    <TopSection>
+                        <FormCard>
+                            <FieldGroup>
+                                <Label>Frequência da despesa</Label>
+                                <ChipsRow>
                                     <Chip
-                                        key={cat}
-                                        $ativo={categoriaSelecionada === cat}
-                                        onPress={() => setCategoriaSelecionada(cat)}
+                                        $ativo={tipoDespesa === 'fixa'}
+                                        onPress={() => setTipoDespesa('fixa')}
                                     >
-                                        <ChipText $ativo={categoriaSelecionada === cat}>
-                                            {cat}
+                                        <ChipText $ativo={tipoDespesa === 'fixa'}>
+                                            Despesa fixa
                                         </ChipText>
                                     </Chip>
-                                ))}
-                            </ChipsRow>
+                                    <Chip
+                                        $ativo={tipoDespesa === 'eventual'}
+                                        onPress={() => setTipoDespesa('eventual')}
+                                    >
+                                        <ChipText $ativo={tipoDespesa === 'eventual'}>
+                                            Despesa eventual
+                                        </ChipText>
+                                    </Chip>
+                                </ChipsRow>
+                                <HelperText>
+                                    {tipoDespesa === 'fixa'
+                                        ? 'Repete todos os meses a partir da data inicial até você excluir.'
+                                        : 'Aparece apenas no mês da data inicial selecionada.'}
+                                </HelperText>
+                            </FieldGroup>
 
-                            {categoriaSelecionada === 'Outro' ? (
+                            <FieldGroup>
+                                <Label>Descrição</Label>
                                 <StyledInput
-                                    value={categoriaPersonalizada}
-                                    onChangeText={setCategoriaPersonalizada}
-                                    placeholder="Descreva a categoria..."
+                                    value={titulo}
+                                    onChangeText={setTitulo}
+                                    placeholder="Ex: Compras"
                                     placeholderTextColor="#94a3b8"
                                 />
-                            ) : null}
-                        </FieldGroup>
+                            </FieldGroup>
 
-                        <FieldGroup>
-                            <Label>Dia do vencimento</Label>
-                            <PickerTrigger onPress={() => setModalDiaAberto(true)}>
-                                <PickerTriggerText>Dia {diaVencimento}</PickerTriggerText>
-                                <Ionicons name="keypad-outline" size={18} color="#475569" />
-                            </PickerTrigger>
-                        </FieldGroup>
+                            <FieldGroup>
+                                <Label>Valor</Label>
+                                <StyledInput
+                                    value={centavos === 0 ? '' : formatarCentavos(centavos)}
+                                    onChangeText={(texto) => handleChangeCentavos(texto, setCentavos)}
+                                    placeholder="Ex: 500.00"
+                                    placeholderTextColor="#94a3b8"
+                                    keyboardType="number-pad"
+                                />
+                            </FieldGroup>
 
-                        <FieldGroup>
-                            <Label>Data inicial</Label>
-                            <PickerTrigger onPress={abrirCalendario}>
-                                <PickerTriggerText>{formatarDataBR(dataInicio)}</PickerTriggerText>
-                                <Ionicons name="calendar-outline" size={18} color="#475569" />
-                            </PickerTrigger>
-                        </FieldGroup>
-
-                        {erro ? <ErrorText>{erro}</ErrorText> : null}
-                    </FormCard>
-                </TopSection>
-
-                <PrimaryButton onPress={handleSalvar} disabled={salvando}>
-                    <PrimaryButtonText>
-                        {salvando ? 'Salvando...' : 'Salvar despesa'}
-                    </PrimaryButtonText>
-                </PrimaryButton>
-            </Content>
-
-            {/* Modal grade 1 a 31 para dia do vencimento */}
-            <Modal
-                visible={modalDiaAberto}
-                transparent
-                animationType="fade"
-                onRequestClose={() => setModalDiaAberto(false)}
-            >
-                <ModalBackdrop onPress={() => setModalDiaAberto(false)}>
-                    <ModalCard onPress={(e) => e.stopPropagation()}>
-                        <ModalHeader>
-                            <ModalTitle>Escolha o dia (1 a 31)</ModalTitle>
-                            <NavBtn onPress={() => setModalDiaAberto(false)}>
-                                <Ionicons name="close" size={18} color="#0f172a" />
-                            </NavBtn>
-                        </ModalHeader>
-
-                        <Grid31>
-                            {DIAS_1_A_31.map((dia) => {
-                                const selecionado = dia === diaVencimento
-                                return (
-                                    <NumCellWrapper key={dia}>
-                                        <NumCell
-                                            $selecionado={selecionado}
-                                            onPress={() => {
-                                                setDiaVencimento(dia)
-                                                setModalDiaAberto(false)
-                                            }}
+                            <FieldGroup>
+                                <Label>Categoria</Label>
+                                <ChipsRow>
+                                    {categoriasOrdenadas.map((cat) => (
+                                        <Chip
+                                            key={cat}
+                                            $ativo={categoriaSelecionada === cat}
+                                            onPress={() => setCategoriaSelecionada(cat)}
                                         >
-                                            <NumCellText $selecionado={selecionado}>{dia}</NumCellText>
-                                        </NumCell>
-                                    </NumCellWrapper>
-                                )
-                            })}
-                        </Grid31>
-                    </ModalCard>
-                </ModalBackdrop>
-            </Modal>
+                                            <ChipText $ativo={categoriaSelecionada === cat}>
+                                                {cat}
+                                            </ChipText>
+                                        </Chip>
+                                    ))}
+                                </ChipsRow>
 
-            {/* Modal calendário para data inicial */}
-            <Modal
-                visible={modalCalendarioAberto}
-                transparent
-                animationType="fade"
-                onRequestClose={() => setModalCalendarioAberto(false)}
-            >
-                <ModalBackdrop onPress={() => setModalCalendarioAberto(false)}>
-                    <ModalCard onPress={(e) => e.stopPropagation()}>
-                        <ModalHeader>
-                            <NavBtn onPress={() => mudarMesCalendario(-1)}>
-                                <Ionicons name="chevron-back" size={18} color="#0f172a" />
-                            </NavBtn>
-                            <ModalTitle>{tituloMesAno}</ModalTitle>
-                            <NavBtn onPress={() => mudarMesCalendario(1)}>
-                                <Ionicons name="chevron-forward" size={18} color="#0f172a" />
-                            </NavBtn>
-                        </ModalHeader>
+                                {categoriaSelecionada === 'Outro' ? (
+                                    <StyledInput
+                                        value={categoriaPersonalizada}
+                                        onChangeText={setCategoriaPersonalizada}
+                                        placeholder="Descreva a categoria..."
+                                        placeholderTextColor="#94a3b8"
+                                    />
+                                ) : null}
+                            </FieldGroup>
 
-                        <WeekHeader>
-                            {DIAS_SEMANA.map((letra, idx) => (
-                                <WeekDayText key={`${letra}-${idx}`}>{letra}</WeekDayText>
-                            ))}
-                        </WeekHeader>
+                            <FieldGroup>
+                                <Label>Dia do vencimento</Label>
+                                <PickerTrigger onPress={() => setModalDiaAberto(true)}>
+                                    <PickerTriggerText>Dia {diaVencimento}</PickerTriggerText>
+                                    <Ionicons name="keypad-outline" size={18} color="#475569" />
+                                </PickerTrigger>
+                            </FieldGroup>
 
-                        <CalendarGrid>
-                            {celulasCalendario.map((dia, index) => {
-                                if (!dia) {
+                            <FieldGroup>
+                                <Label>Data inicial</Label>
+                                <PickerTrigger onPress={abrirCalendario}>
+                                    <PickerTriggerText>{formatarDataBR(dataInicio)}</PickerTriggerText>
+                                    <Ionicons name="calendar-outline" size={18} color="#475569" />
+                                </PickerTrigger>
+                            </FieldGroup>
+
+                            {erro ? <ErrorText>{erro}</ErrorText> : null}
+                        </FormCard>
+                    </TopSection>
+
+                    <PrimaryButton onPress={handleSalvar} disabled={salvando}>
+                        <PrimaryButtonText>
+                            {salvando ? 'Salvando...' : 'Salvar despesa'}
+                        </PrimaryButtonText>
+                    </PrimaryButton>
+                </Content>
+
+                <Modal
+                    visible={modalDiaAberto}
+                    transparent
+                    animationType="fade"
+                    onRequestClose={() => setModalDiaAberto(false)}
+                >
+                    <ModalBackdrop onPress={() => setModalDiaAberto(false)}>
+                        <ModalCard onPress={(e) => e.stopPropagation()}>
+                            <ModalHeader>
+                                <ModalTitle>Escolha o dia (1 a 31)</ModalTitle>
+                                <NavBtn onPress={() => setModalDiaAberto(false)}>
+                                    <Ionicons name="close" size={18} color="#0f172a" />
+                                </NavBtn>
+                            </ModalHeader>
+
+                            <Grid31>
+                                {DIAS_1_A_31.map((dia) => {
+                                    const selecionado = dia === diaVencimento
                                     return (
-                                        <DayCellWrapper key={`empty-${index}`}>
-                                            <DayCell $vazio disabled />
+                                        <NumCellWrapper key={dia}>
+                                            <NumCell
+                                                $selecionado={selecionado}
+                                                onPress={() => {
+                                                    setDiaVencimento(dia)
+                                                    setModalDiaAberto(false)
+                                                }}
+                                            >
+                                                <NumCellText $selecionado={selecionado}>{dia}</NumCellText>
+                                            </NumCell>
+                                        </NumCellWrapper>
+                                    )
+                                })}
+                            </Grid31>
+                        </ModalCard>
+                    </ModalBackdrop>
+                </Modal>
+
+                <Modal
+                    visible={modalCalendarioAberto}
+                    transparent
+                    animationType="fade"
+                    onRequestClose={() => setModalCalendarioAberto(false)}
+                >
+                    <ModalBackdrop onPress={() => setModalCalendarioAberto(false)}>
+                        <ModalCard onPress={(e) => e.stopPropagation()}>
+                            <ModalHeader>
+                                <NavBtn onPress={() => mudarMesCalendario(-1)}>
+                                    <Ionicons name="chevron-back" size={18} color="#0f172a" />
+                                </NavBtn>
+                                <ModalTitle>{tituloMesAno}</ModalTitle>
+                                <NavBtn onPress={() => mudarMesCalendario(1)}>
+                                    <Ionicons name="chevron-forward" size={18} color="#0f172a" />
+                                </NavBtn>
+                            </ModalHeader>
+
+                            <WeekHeader>
+                                {DIAS_SEMANA.map((letra, idx) => (
+                                    <WeekDayText key={`${letra}-${idx}`}>{letra}</WeekDayText>
+                                ))}
+                            </WeekHeader>
+
+                            <CalendarGrid>
+                                {celulasCalendario.map((dia, index) => {
+                                    if (!dia) {
+                                        return (
+                                            <DayCellWrapper key={`empty-${index}`}>
+                                                <DayCell $vazio disabled />
+                                            </DayCellWrapper>
+                                        )
+                                    }
+
+                                    const isoAtual = formatarDataISO(anoCalendario, mesCalendario, dia)
+                                    const selecionado = isoAtual === dataInicio
+
+                                    return (
+                                        <DayCellWrapper key={isoAtual}>
+                                            <DayCell
+                                                $selecionado={selecionado}
+                                                onPress={() => selecionarDiaCalendario(dia)}
+                                            >
+                                                <DayCellText $selecionado={selecionado}>{dia}</DayCellText>
+                                            </DayCell>
                                         </DayCellWrapper>
                                     )
-                                }
-
-                                const isoAtual = formatarDataISO(anoCalendario, mesCalendario, dia)
-                                const selecionado = isoAtual === dataInicio
-
-                                return (
-                                    <DayCellWrapper key={isoAtual}>
-                                        <DayCell
-                                            $selecionado={selecionado}
-                                            onPress={() => selecionarDiaCalendario(dia)}
-                                        >
-                                            <DayCellText $selecionado={selecionado}>{dia}</DayCellText>
-                                        </DayCell>
-                                    </DayCellWrapper>
-                                )
-                            })}
-                        </CalendarGrid>
-                    </ModalCard>
-                </ModalBackdrop>
-            </Modal>
-        </Screen>
+                                })}
+                            </CalendarGrid>
+                        </ModalCard>
+                    </ModalBackdrop>
+                </Modal>
+            </Screen>
+            :
+            <Content>
+                <AvisoCadastroObrigatorio />
+            </Content>
     )
 }
