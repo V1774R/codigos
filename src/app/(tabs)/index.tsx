@@ -104,6 +104,8 @@ const Card = styled.View`
   border-width: 1px;
   border-color: #e2e8f0;
   gap: 12px;
+
+
 `
 
 const CardTitle = styled.Text`
@@ -137,6 +139,16 @@ const Row = styled.View`
   flex-direction: row;
   justify-content: space-between;
   align-items: baseline;
+`
+
+const TotalDespesas = styled.View`
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: baseline;
+  border-top-width: 1px;
+  border-top-color: #d8d7d7;
+  padding-top: 10px;
+
 `
 
 const Caption = styled.Text`
@@ -404,6 +416,10 @@ export default function IndexScreen() {
               <Caption>Despesas pontuais</Caption>
               <ValueText>{formatarMoeda(dados.totalPontuais)}</ValueText>
             </Row>
+            <TotalDespesas className='total'>
+              <Caption>Total de despesas</Caption>
+              <ValueText>{formatarMoeda(dados.totalDespesas)}</ValueText>
+            </TotalDespesas>
           </Card>
 
           <Card>
