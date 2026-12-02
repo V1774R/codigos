@@ -7,6 +7,10 @@ import { LancamentoItemCard } from '../../components/lancamentoItemCard'
 import { formatarCompetencia } from '../../database/db'
 import { dbApi, type LancamentoDoMes } from '../../database/queries'
 import { AvisoCadastroObrigatorio } from '@/components/AvisoCadastroObrigatorio'
+import {
+  dispensarLembretesLancamento,
+  sincronizarLembretesPagamento,
+} from '../../services/notifications'
 
 const Screen = styled.View`
   flex: 1;
@@ -257,6 +261,18 @@ export default function DetalhesMesScreen() {
       pago: !item.pago,
       valorPago: !item.pago ? item.valor : null,
     })
+    try {
+      if (!item.pago) {
+        await dispensarLembretesLancamento(item.id, competencia)
+      }
+      await sincronizarLembretesPagamento()
+    } catch (erro) {
+      console.error('O pagamento foi atualizado, mas os lembretes não foram sincronizados.', erro)
+      Alert.alert(
+        'Pagamento atualizado',
+        'Não foi possível atualizar os lembretes. Reabra o app para tentar novamente.',
+      )
+    }
     await carregarItens(competencia)
   }
 
@@ -274,6 +290,16 @@ export default function DetalhesMesScreen() {
           style: 'destructive',
           onPress: async () => {
             await dbApi.lancamentos.desativar(item.id)
+            try {
+              await dispensarLembretesLancamento(item.id)
+              await sincronizarLembretesPagamento()
+            } catch (erro) {
+              console.error('A despesa foi excluída, mas os lembretes não foram sincronizados.', erro)
+              Alert.alert(
+                'Despesa excluída',
+                'Não foi possível atualizar os lembretes. Reabra o app para tentar novamente.',
+              )
+            }
             await carregarItens(competencia)
           },
         },
@@ -325,10 +351,25 @@ export default function DetalhesMesScreen() {
         categoria: categoriaLimpa,
         diaVencimento: diaNum,
       })
-      setItemEditando(null)
-      await carregarItens(competencia)
     } catch {
       setErroEdicao('Não foi possível salvar as alterações.')
+      setSalvandoEdicao(false)
+      return
+    }
+
+    try {
+      await sincronizarLembretesPagamento()
+    } catch (erro) {
+      console.error('A despesa foi editada, mas os lembretes não foram sincronizados.', erro)
+      Alert.alert(
+        'Despesa atualizada',
+        'Não foi possível atualizar os lembretes. Reabra o app para tentar novamente.',
+      )
+    }
+
+    try {
+      setItemEditando(null)
+      await carregarItens(competencia)
     } finally {
       setSalvandoEdicao(false)
     }

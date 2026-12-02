@@ -176,6 +176,31 @@ export async function verificarSenhaUsuario(senhaInformada: string): Promise<boo
   return usuario.senha === senhaInformada
 }
 
+export async function obterHoraLembrete(): Promise<string> {
+  const db = getDatabase()
+  const row = await db.getFirstAsync<{ hora_lembrete: string }>(
+    'SELECT hora_lembrete FROM preferencias WHERE id = 1',
+  )
+
+  if (!row) {
+    throw new Error('Horário de lembrete não encontrado nas preferências locais.')
+  }
+
+  return row.hora_lembrete
+}
+
+export async function definirHoraLembrete(hora: string): Promise<void> {
+  if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(hora)) {
+    throw new Error('Informe um horário válido no formato HH:mm.')
+  }
+
+  const db = getDatabase()
+  await db.runAsync(
+    'UPDATE preferencias SET hora_lembrete = ? WHERE id = 1',
+    hora,
+  )
+}
+
 // --- CRUD: LANCAMENTOS ---
 
 export async function criarLancamento(input: CriarLancamentoInput): Promise<number> {
@@ -511,6 +536,10 @@ export const dbApi = {
     atualizar: atualizarUsuario,
     excluir: excluirUsuario,
     verificarSenha: verificarSenhaUsuario,
+  },
+  preferencias: {
+    obterHoraLembrete,
+    definirHoraLembrete,
   },
   lancamentos: {
     criar: criarLancamento,

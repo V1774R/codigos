@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Modal, Pressable, ScrollView } from 'react-native'
+import { Alert, Modal, Platform, Pressable, ScrollView } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import styled from 'styled-components/native'
 import { dbApi } from '../../database/queries'
+import { sincronizarLembretesPagamento } from '../../services/notifications'
 import { AvisoCadastroObrigatorio } from '@/components/AvisoCadastroObrigatorio'
 import { useFocusEffect } from 'expo-router'
 
@@ -396,11 +397,35 @@ export default function NovoLancamentoScreen() {
                 dataInicio,
                 recorrente: tipoDespesa === 'fixa',
             })
-            alert('Item salvo com sucesso!')
-            limparFormulario()
         } catch {
             setErro('Não foi possível salvar a despesa.')
             setSalvando(false)
+            return
+        }
+
+        try {
+            const lembretesAtivados = await sincronizarLembretesPagamento(true)
+            if (lembretesAtivados) {
+                Alert.alert(
+                    'Despesa salva',
+                    'Os lembretes de vencimento foram agendados.',
+                )
+            } else {
+                Alert.alert(
+                    'Despesa salva',
+                    Platform.OS === 'web'
+                        ? 'Os lembretes estão disponíveis no app para celular.'
+                        : 'Ative as notificações do Prumo nas configurações do celular.',
+                )
+            }
+        } catch (erroNotificacao) {
+            console.error('A despesa foi salva, mas o lembrete não pôde ser agendado.', erroNotificacao)
+            Alert.alert(
+                'Despesa salva',
+                'Não foi possível agendar o lembrete. Verifique as permissões de notificação.',
+            )
+        } finally {
+            limparFormulario()
         }
     }
 

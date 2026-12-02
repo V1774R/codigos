@@ -54,6 +54,14 @@ export async function initDatabase(): Promise<SQLite.SQLiteDatabase> {
       criado_em TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS preferencias (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      hora_lembrete TEXT NOT NULL DEFAULT '09:00'
+    );
+
+    INSERT OR IGNORE INTO preferencias (id, hora_lembrete)
+    VALUES (1, '09:00');
+
     CREATE TABLE IF NOT EXISTS lancamentos (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       tipo TEXT NOT NULL CHECK (tipo IN ('receita', 'despesa')),

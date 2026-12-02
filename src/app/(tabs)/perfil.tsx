@@ -1,11 +1,12 @@
 import { useCallback, useState } from 'react'
-import { Alert, Pressable, ScrollView } from 'react-native'
+import { Alert, Platform, Pressable, ScrollView } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { useFocusEffect, useRouter } from 'expo-router'
 import styled from 'styled-components/native'
 import { exportarBackupJson, importarBackupJson } from '../../database/backup'
 import { getDatabase, type UsuarioRow } from '../../database/db'
 import { dbApi } from '../../database/queries'
+import { sincronizarLembretesPagamento } from '../../services/notifications'
 
 const Screen = styled.View`
   flex: 1;
@@ -242,17 +243,32 @@ export default function PerfilScreen() {
   const [mensagem, setMensagem] = useState('')
   const [erro, setErro] = useState('')
   const [statusBackup, setStatusBackup] = useState('')
+  const [horaLembrete, setHoraLembrete] = useState('09:00')
+  const [erroHoraLembrete, setErroHoraLembrete] = useState('')
+  const [mensagemHoraLembrete, setMensagemHoraLembrete] = useState('')
   const [salvando, setSalvando] = useState(false)
+  const [salvandoHoraLembrete, setSalvandoHoraLembrete] = useState(false)
+  const [ativandoNotificacoes, setAtivandoNotificacoes] = useState(false)
   const [apagando, setApagando] = useState(false)
   const [processandoBackup, setProcessandoBackup] = useState(false)
 
-  const ocupado = salvando || apagando || processandoBackup
+  const ocupado =
+    salvando ||
+    salvandoHoraLembrete ||
+    ativandoNotificacoes ||
+    apagando ||
+    processandoBackup
   const temUsuario = Boolean(usuarioAtual)
   const mostrarInputs = !temUsuario || editando
 
   const carregarUsuario = useCallback(async (ativoRef?: { current: boolean }) => {
-    const encontrado = await dbApi.usuario.buscar()
+    const [encontrado, horaSalva] = await Promise.all([
+      dbApi.usuario.buscar(),
+      dbApi.preferencias.obterHoraLembrete(),
+    ])
     if (ativoRef && !ativoRef.current) return
+
+    setHoraLembrete(horaSalva)
 
     if (!encontrado) {
       setUsuarioAtual(null)
@@ -351,6 +367,69 @@ export default function PerfilScreen() {
       )
     } finally {
       setSalvando(false)
+    }
+  }
+
+  async function handleSalvarHoraLembrete() {
+    if (ocupado) return
+
+    if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(horaLembrete)) {
+      setErroHoraLembrete('Informe um horário válido entre 00:00 e 23:59.')
+      setMensagemHoraLembrete('')
+      return
+    }
+
+    setErroHoraLembrete('')
+    setMensagemHoraLembrete('')
+    setSalvandoHoraLembrete(true)
+
+    try {
+      await dbApi.preferencias.definirHoraLembrete(horaLembrete)
+    } catch (erroSalvar) {
+      console.error('Não foi possível salvar o horário do lembrete.', erroSalvar)
+      setErroHoraLembrete('Não foi possível salvar o horário.')
+      setSalvandoHoraLembrete(false)
+      return
+    }
+
+    try {
+      const ativadas = await sincronizarLembretesPagamento()
+      setMensagemHoraLembrete(
+        ativadas
+          ? 'Horário salvo e lembretes atualizados.'
+          : 'Horário salvo. Ative as notificações para receber os lembretes.',
+      )
+    } catch (erroSincronizacao) {
+      console.error('O horário foi salvo, mas os lembretes não foram atualizados.', erroSincronizacao)
+      setErroHoraLembrete('Horário salvo, mas não foi possível atualizar os lembretes.')
+    } finally {
+      setSalvandoHoraLembrete(false)
+    }
+  }
+
+  async function handleAtivarNotificacoes() {
+    if (ocupado) return
+
+    setErroHoraLembrete('')
+    setMensagemHoraLembrete('')
+    setAtivandoNotificacoes(true)
+
+    try {
+      const ativadas = await sincronizarLembretesPagamento(true)
+      if (ativadas) {
+        setMensagemHoraLembrete('Notificações ativadas e lembretes agendados.')
+      } else {
+        setErroHoraLembrete(
+          Platform.OS === 'web'
+            ? 'Os lembretes estão disponíveis no app para celular.'
+            : 'Permissão não concedida. Ative as notificações do Prumo nas configurações do celular.',
+        )
+      }
+    } catch (erroAtivacao) {
+      console.error('Não foi possível ativar as notificações.', erroAtivacao)
+      setErroHoraLembrete('Não foi possível ativar as notificações. Tente novamente.')
+    } finally {
+      setAtivandoNotificacoes(false)
     }
   }
 
@@ -575,6 +654,52 @@ export default function PerfilScreen() {
                 ) : null}
               </ActionsStack>
             ) : null}
+          </FormCard>
+
+          <FormCard>
+            <SectionTitle>Horário dos lembretes</SectionTitle>
+            <HelperText>
+              Escolha a hora dos avisos. Ela será usada em todos os lançamentos.
+            </HelperText>
+            <FieldGroup>
+              <Label>Horário (24 horas)</Label>
+              <StyledInput
+                value={horaLembrete}
+                onChangeText={(valor) => {
+                  setHoraLembrete(valor)
+                  setErroHoraLembrete('')
+                  setMensagemHoraLembrete('')
+                }}
+                placeholder="09:00"
+                placeholderTextColor="#94a3b8"
+                maxLength={5}
+                editable={!ocupado}
+              />
+            </FieldGroup>
+            <SecondaryButton
+              onPress={handleAtivarNotificacoes}
+              disabled={ocupado}
+              $disabled={ocupado}
+            >
+              <SecondaryButtonText>
+                {ativandoNotificacoes ? 'Solicitando permissão...' : 'Ativar notificações'}
+              </SecondaryButtonText>
+            </SecondaryButton>
+            {erroHoraLembrete ? (
+              <FeedbackText $erro>{erroHoraLembrete}</FeedbackText>
+            ) : null}
+            {mensagemHoraLembrete ? (
+              <FeedbackText>{mensagemHoraLembrete}</FeedbackText>
+            ) : null}
+            <PrimaryButton
+              onPress={handleSalvarHoraLembrete}
+              disabled={ocupado}
+              $disabled={ocupado}
+            >
+              <PrimaryButtonText>
+                {salvandoHoraLembrete ? 'Salvando...' : 'Salvar horário'}
+              </PrimaryButtonText>
+            </PrimaryButton>
           </FormCard>
 
           <FormCard>

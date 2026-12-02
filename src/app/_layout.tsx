@@ -1,9 +1,22 @@
 
 import { useEffect, useState } from 'react'
-import { ActivityIndicator, Text, View } from 'react-native'
+import { ActivityIndicator, AppState, Platform, Text, View } from 'react-native'
 import { Stack } from 'expo-router'
+import * as Notifications from 'expo-notifications'
 import { Cabecalho } from '../components/Cabecalho'
 import { initDatabase } from '../database/db'
+import { sincronizarLembretesPagamento } from '../services/notifications'
+
+if (Platform.OS !== 'web') {
+  Notifications.setNotificationHandler({
+    handleNotification: async () => ({
+      shouldPlaySound: true,
+      shouldSetBadge: false,
+      shouldShowBanner: true,
+      shouldShowList: true,
+    }),
+  })
+}
 
 export default function RootLayout() {
   const [bancoPronto, setBancoPronto] = useState(false)
@@ -11,9 +24,26 @@ export default function RootLayout() {
 
   useEffect(() => {
     let ativo = true
+    let bancoInicializado = false
+
+    async function sincronizarLembretes() {
+      try {
+        await sincronizarLembretesPagamento()
+      } catch (erro) {
+        console.error('Não foi possível sincronizar os lembretes de pagamento.', erro)
+      }
+    }
+
+    const inscricaoAppState = AppState.addEventListener('change', (estado) => {
+      if (bancoInicializado && estado === 'active') {
+        void sincronizarLembretes()
+      }
+    })
 
     initDatabase()
       .then(() => {
+        bancoInicializado = true
+        void sincronizarLembretes()
         if (ativo) setBancoPronto(true)
       })
       .catch((erro: unknown) => {
@@ -26,6 +56,7 @@ export default function RootLayout() {
 
     return () => {
       ativo = false
+      inscricaoAppState.remove()
     }
   }, [])
 
