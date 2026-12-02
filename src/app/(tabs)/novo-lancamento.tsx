@@ -407,8 +407,7 @@ export default function NovoLancamentoScreen() {
             const lembretesAtivados = await sincronizarLembretesPagamento(true)
             if (lembretesAtivados) {
                 Alert.alert(
-                    'Despesa salva',
-                    'Os lembretes de vencimento foram agendados.',
+                    'Despesa salva com sucesso!'
                 )
             } else {
                 Alert.alert(
